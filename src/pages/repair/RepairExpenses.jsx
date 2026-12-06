@@ -110,17 +110,37 @@ function NewExpenseModal({ shop, onClose, onCreated }) {
   const [description, setDescription] = useState('')
   const [amount, setAmount] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('cash')
+  const [bankAccounts, setBankAccounts] = useState([])
+  const [bankAccountId, setBankAccountId] = useState('')
+  const [chequeNo, setChequeNo] = useState('')
+  const [chequeDate, setChequeDate] = useState('')
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    supabase.from('bank_accounts').select('id, name, bank_name, balance').order('name').then(({ data }) => setBankAccounts(data || []))
+  }, [])
 
   async function handleSave() {
     const amt = parseFloat(amount)
     if (!description.trim()) return toast.error('Description is required')
     if (!amt || amt <= 0) return toast.error('Enter a valid amount')
+    const needsBank = paymentMethod === 'bank_transfer' || paymentMethod === 'cheque'
+    if (needsBank && !bankAccountId) return toast.error('Select a bank account')
+    if (paymentMethod === 'cheque' && !chequeDate) return toast.error('Enter the cheque date')
     setSaving(true)
     try {
-      await supabase.from('repair_expenses').insert({ shop_id: shop?.id || null, category, description: description.trim(), amount: amt, payment_method: paymentMethod })
+      const { error: expErr } = await supabase.from('repair_expenses').insert({ shop_id: shop?.id || null, category, description: description.trim(), amount: amt, payment_method: paymentMethod })
+      if (expErr) throw expErr
       if (paymentMethod === 'cash') {
         await supabase.from('repair_cash_ledger').insert({ shop_id: shop?.id || null, type: 'expense', amount: -amt, reference: category, notes: description.trim() })
+      } else if (paymentMethod === 'bank_transfer') {
+        // Read the live balance so concurrent entries aren't overwritten
+        const { data: acc } = await supabase.from('bank_accounts').select('balance').eq('id', bankAccountId).single()
+        await supabase.from('bank_accounts').update({ balance: (acc?.balance || 0) - amt }).eq('id', bankAccountId)
+        await supabase.from('bank_transactions').insert({ bank_account_id: bankAccountId, type: 'withdrawal', amount: amt, reference: `Repair expense: ${category}`, notes: description.trim() })
+      } else if (paymentMethod === 'cheque') {
+        // Cheque is pending; the balance moves when it is realized from the Bank page
+        await supabase.from('bank_transactions').insert({ bank_account_id: bankAccountId, type: 'cheque_out', amount: amt, cheque_no: chequeNo || null, cheque_date: chequeDate, cheque_status: 'pending', reference: `Repair expense: ${category}`, notes: description.trim() })
       }
       toast.success('Expense added')
       onCreated()
@@ -143,15 +163,31 @@ function NewExpenseModal({ shop, onClose, onCreated }) {
           <label style={{ fontSize: '11px', fontWeight: '700', color: '#a89478', textTransform: 'uppercase' }}>Description</label>
           <input style={inp} value={description} onChange={e => setDescription(e.target.value)} />
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '18px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '12px' }}>
           <div><label style={{ fontSize: '11px', fontWeight: '700', color: '#a89478', textTransform: 'uppercase' }}>Amount</label><input type="number" style={inp} value={amount} onChange={e => setAmount(e.target.value)} /></div>
           <div>
             <label style={{ fontSize: '11px', fontWeight: '700', color: '#a89478', textTransform: 'uppercase' }}>Payment</label>
-            <select style={inp} value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}>
-              <option value="cash">Cash</option><option value="bank_transfer">Bank Transfer</option>
+            <select style={inp} value={paymentMethod} onChange={e => { setPaymentMethod(e.target.value); setBankAccountId(''); setChequeNo(''); setChequeDate('') }}>
+              <option value="cash">Cash</option><option value="bank_transfer">Bank Transfer</option><option value="cheque">Cheque</option>
             </select>
           </div>
         </div>
+        {(paymentMethod === 'bank_transfer' || paymentMethod === 'cheque') && (
+          <div style={{ marginBottom: '12px' }}>
+            <label style={{ fontSize: '11px', fontWeight: '700', color: '#a89478', textTransform: 'uppercase' }}>Bank Account * {paymentMethod === 'cheque' ? '(cheque drawn from)' : '(paid from)'}</label>
+            <select style={{ ...inp, borderColor: !bankAccountId ? '#fca5a5' : '#e7dfd3' }} value={bankAccountId} onChange={e => setBankAccountId(e.target.value)}>
+              <option value="">Select account...</option>
+              {bankAccounts.map(b => <option key={b.id} value={b.id}>{b.name}{b.bank_name ? ` — ${b.bank_name}` : ''}</option>)}
+            </select>
+          </div>
+        )}
+        {paymentMethod === 'cheque' && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '12px' }}>
+            <div><label style={{ fontSize: '11px', fontWeight: '700', color: '#a89478', textTransform: 'uppercase' }}>Cheque No</label><input style={inp} value={chequeNo} onChange={e => setChequeNo(e.target.value)} /></div>
+            <div><label style={{ fontSize: '11px', fontWeight: '700', color: '#a89478', textTransform: 'uppercase' }}>Cheque Date *</label><input type="date" style={inp} value={chequeDate} onChange={e => setChequeDate(e.target.value)} /></div>
+          </div>
+        )}
+        <div style={{ marginBottom: '6px' }} />
         <div style={{ display: 'flex', gap: '10px' }}>
           <button onClick={onClose} style={{ flex: 1, padding: '10px', background: '#f5f1ea', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '700', color: '#78716c' }}>Cancel</button>
           <button onClick={handleSave} disabled={saving} style={{ flex: 1, padding: '10px', background: 'linear-gradient(135deg,#f0b23d,#d4881f)', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: '800', color: '#1c1917' }}>{saving ? 'Saving...' : 'Add'}</button>

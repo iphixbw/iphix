@@ -286,6 +286,8 @@ export function PartPicker({ shop, parts, value, onChange, placeholder, partCost
   // (FIFO always draws oldest-first), not a reference/average price that may
   // no longer match what's really in stock.
   const fifoCostFor = (partId) => partCosts?.[partId]
+  // Without FIFO batch costs (e.g. Quick Repair), show the part's average/purchase cost instead
+  const refCost = (p) => (p.average_cost > 0 ? p.average_cost : (p.purchase_price || 0))
 
   return (
     <div style={{ position: 'relative', width: '100%', minWidth: 0 }}>
@@ -293,8 +295,10 @@ export function PartPicker({ shop, parts, value, onChange, placeholder, partCost
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', background: '#fef3e2', borderRadius: '7px', border: '1.5px solid #e7dfd3', fontSize: '13px', minWidth: 0 }}>
           <span style={{ fontWeight: '600', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: 1 }}>
             {selectedPart.name} ({selectedPart.current_stock || 0} in stock)
-            {partCosts && (
+            {partCosts ? (
               <span style={{ color: '#8a7a63', fontWeight: '500' }}> · FIFO cost {fifoCostFor(selectedPart.id) != null ? formatLKR(fifoCostFor(selectedPart.id)) : '—'}</span>
+            ) : (
+              <span style={{ color: '#8a7a63', fontWeight: '500' }}> · Cost {formatLKR(refCost(selectedPart))}</span>
             )}
           </span>
           <button onClick={() => { onChange('', null); setQuery('') }} style={{ background: 'none', border: 'none', color: '#e11d48', cursor: 'pointer', fontSize: '13px', flexShrink: 0, marginLeft: '6px' }}>✕</button>
@@ -314,7 +318,9 @@ export function PartPicker({ shop, parts, value, onChange, placeholder, partCost
                   <div style={{ fontWeight: '600' }}>{p.name}</div>
                   <div style={{ fontSize: '11px', color: '#a89478' }}>
                     {p.sku} · {p.current_stock || 0} in stock
-                    {partCosts && <> · FIFO cost {fifoCostFor(p.id) != null ? formatLKR(fifoCostFor(p.id)) : '—'}</>}
+                    {partCosts
+                      ? <> · FIFO cost {fifoCostFor(p.id) != null ? formatLKR(fifoCostFor(p.id)) : '—'}</>
+                      : <> · Cost {formatLKR(refCost(p))}</>}
                   </div>
                 </div>
               ))}
